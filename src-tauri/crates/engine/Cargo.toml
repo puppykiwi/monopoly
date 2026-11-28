@@ -1,0 +1,9 @@
+[package]
+name = "capital-street-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic offline Monopoly-style game engine for Capital Street"
+
+[workspace]
+
+[dependencies]
