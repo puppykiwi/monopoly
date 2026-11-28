@@ -4,6 +4,9 @@ pub mod engine;
 pub mod rng;
 pub mod types;
 
+#[cfg(test)]
+mod tests;
+
 pub use board::{
     nearest_transit, nearest_utility, ColorGroup, SpaceDef, SpaceKind, StreetDef, BOARD,
     BOARD_SIZE, FREE_PARKING_SPACE, GO_SPACE, GO_TO_JAIL_SPACE, JAIL_SPACE, TRANSIT_SPACES,
