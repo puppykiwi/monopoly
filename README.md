@@ -31,22 +31,24 @@ This project targets **Tauri v2** with **Rust** for the core engine and **TypeSc
 - **Strict rule integrity:** Keeping all game rules, turn transitions, and AI evaluation in Rust prevents UI desyncs and makes headless simulation testing fast.
 - **Clean IPC boundary:** Svelte renders snapshots emitted by Rust and dispatches typed player actions (`RollDice`, `BuyProperty`, `PlaceBid`, `BuildHouse`, etc.).
 
-### Planned Repository Layout
+### Current Repository Layout
 
-Once initialized, the codebase is organized around a clear engine/UI split:
+The workspace uses a clean split between the Svelte + TypeScript UI, the Tauri v2 desktop shell, and the zero-dependency Rust core engine crate:
 
 ```text
 .
-├── src/                    # Svelte + TypeScript frontend (board, HUD, modals, audio)
+├── package.json            # Vite + Svelte 5 + TypeScript + Tauri CLI config
+├── index.html
+├── src/                    # Svelte + TypeScript frontend scaffold
 ├── src-tauri/
-│   ├── src/
-│   │   ├── engine/         # Board state, rules, rent, auctions, jail, bankruptcy
-│   │   ├── ai/             # Easy / Medium / Hard decision policies
-│   │   ├── storage/        # Local save/load, settings, and AI slot configs
-│   │   └── main.rs         # Tauri commands and event bridge
+│   ├── crates/
+│   │   └── engine/         # Pure-Rust core rules engine (zero external deps)
+│   │       ├── Cargo.toml
+│   │       └── src/        # board, cards, engine, rng, types, tests
+│   ├── capabilities/
+│   ├── src/                # Tauri v2 commands, DTOs, and app entrypoint
 │   ├── Cargo.toml
 │   └── tauri.conf.json
-├── assets/                 # Original vector art, tokens, cards, and local SFX
 └── README.md
 ```
 
@@ -130,28 +132,34 @@ To keep the project legally clean and suitable for open distribution, **all visu
 
 ## Installation & Native Build Commands
 
-> **Note:** The repository currently contains only this specification (`README.md`). The commands below describe the standard local workflow once the Tauri + Rust + Svelte project scaffold is created.
-
 ### 1. Prerequisites
 
 - **Rust** (stable toolchain via [`rustup`](https://rustup.rs/)): `rustc`, `cargo`
 - **Node.js** (LTS `>= 20`) and `npm` (or `pnpm`)
-- **Tauri v2 System Dependencies:**
+- **Tauri v2 System Dependencies** (required to compile/run the full desktop shell):
   - **Linux (Debian/Ubuntu):** `build-essential`, `curl`, `wget`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libwebkit2gtk-4.1-dev`
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
   - **Windows:** Microsoft C++ Build Tools and WebView2 Runtime
 
-### 2. Install Project Dependencies
+### 2. Run Core Engine Unit Tests (Zero External Dependencies)
+
+The pure-Rust game engine crate builds and runs offline without system WebKit/GTK headers:
+
+```bash
+cargo test --manifest-path src-tauri/crates/engine/Cargo.toml
+```
+
+### 3. Install Frontend & Tauri Dependencies
 
 ```bash
 # Install frontend packages
 npm install
 
-# Fetch Rust crates (inside src-tauri/ or automatically via Tauri CLI)
+# Fetch Tauri & serde crates
 cargo fetch --manifest-path src-tauri/Cargo.toml
 ```
 
-### 3. Run in Native Development Mode
+### 4. Run in Native Development Mode
 
 ```bash
 npm run tauri dev
@@ -159,7 +167,7 @@ npm run tauri dev
 
 This compiles the Rust backend, launches the Vite/Svelte dev server locally, and opens the native desktop window with hot reload.
 
-### 4. Build Native Release Installers
+### 5. Build Native Release Installers
 
 ```bash
 npm run tauri build
@@ -173,26 +181,26 @@ Outputs platform-native executables and installers under `src-tauri/target/relea
 
 Because multiplayer and cloud state are out of scope, quality relies heavily on deterministic engine tests and AI soak simulations:
 
-1. **Rust Engine Unit & Rule Tests (`cargo test`)**
+1. **Rust Engine Unit & Rule Tests (`cargo test --manifest-path src-tauri/crates/engine/Cargo.toml`)**
    - Dice rolling, consecutive-doubles-to-Jail, and GO salary triggers.
    - Rent tables across unimproved, monopoly, house/hotel, transit, utility, and mortgaged states.
    - Even-building enforcement, bank housing supply exhaustion, and 50%/110% mortgage math.
    - Multi-player auction bidding, tie/pass handling, and bankruptcy asset liquidation.
-   - Save/load JSON round-trip serialization integrity.
+   - Save/load JSON round-trip serialization integrity (Phase 2).
 
-2. **Headless AI Simulation & Fairness Tests (`cargo test --release` / simulation harness)**
+2. **Headless AI Simulation & Fairness Tests (Phase 3)**
    - Run thousands of seeded 4-AI and 1-vs-3 matches headlessly to confirm every game terminates cleanly without deadlocks or infinite loops.
    - Verify statistically significant win-rate ordering (`Hard > Medium > Easy`) under identical RNG distributions and starting conditions.
 
-3. **Frontend & IPC Integration Tests (`npm test`)**
-   - Component tests for board rendering, deed cards, build/mortgage validation controls, and auction prompts.
+3. **Frontend & IPC Integration Tests (`npm run check` / `npm test`)**
+   - Type-checking (`svelte-check`), component tests for board rendering, deed cards, build/mortgage controls, and auction prompts.
    - End-to-end state-action snapshot checks ensuring UI commands map cleanly to Rust state transitions.
 
 ---
 
 ## Roadmap
 
-- **Phase 1 — Scaffold & Core Engine:** Initialize Tauri + Svelte + Rust workspace; implement 40-space board model, movement, buying, rent, cards, jail, building limits, and bankruptcy with full unit tests.
+- **Phase 1 — Scaffold & Core Engine (Implemented):** Tauri + Svelte + Rust workspace scaffold; pure-Rust `capital-street-engine` implementing the 40-space board model, movement, buying, auctions, rent, Chance/Community Chest cards, Jail, even-building & bank housing limits, mortgaging, bankruptcy, victory detection, and unit tests.
 - **Phase 2 — Playable Desktop UI & Local Saves:** Render SVG board, player HUD, action modals, animations, and local save/load + settings persistence.
 - **Phase 3 — Three AI Difficulty Tiers:** Implement Easy, Medium, and Hard decision policies plus headless simulation benchmarks to tune fairness and pacing.
 - **Phase 4 — Original Art, Audio & Native Packaging:** Replace placeholder UI with original SVG tokens/tiles/cards, add local SFX, accessibility/keyboard controls, and native Linux/macOS/Windows release builds.
