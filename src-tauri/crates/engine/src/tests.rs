@@ -2,11 +2,11 @@ use crate::board::{
     ColorGroup, SpaceKind, BOARD, BOARD_SIZE, FREE_PARKING_SPACE, GO_SPACE, GO_TO_JAIL_SPACE,
     JAIL_SPACE,
 };
-use crate::cards::{CHANCE_CARDS, COMMUNITY_CHEST_CARDS, DeckKind};
+use crate::cards::{DeckKind, CHANCE_CARDS, COMMUNITY_CHEST_CARDS};
 use crate::engine::GameState;
 use crate::types::{
     Creditor, Difficulty, GameAction, GameError, GameEvent, PlayerConfig, PlayerId, SeatKind,
-    TurnPhase, GO_SALARY, INITIAL_BANK_HOTELS, INITIAL_BANK_HOUSES, JAIL_BAIL, STARTING_CASH,
+    TurnPhase, GO_SALARY, INITIAL_BANK_HOTELS, INITIAL_BANK_HOUSES, STARTING_CASH,
 };
 
 fn default_configs() -> Vec<PlayerConfig> {
@@ -162,10 +162,7 @@ fn movement_go_salary_and_three_doubles_to_jail() {
 fn property_buying_and_open_auction_resolution() {
     let mut game = new_test_game();
     game.apply_forced_roll(1, 2).unwrap(); // space 3 (Brickworks Lane, $60)
-    assert_eq!(
-        game.phase,
-        TurnPhase::AwaitingBuyOrAuction { space_idx: 3 }
-    );
+    assert_eq!(game.phase, TurnPhase::AwaitingBuyOrAuction { space_idx: 3 });
 
     game.apply_action(GameAction::DeclineProperty).unwrap();
     assert!(matches!(game.phase, TurnPhase::Auction(_)));
@@ -404,10 +401,7 @@ fn jail_entry_card_bail_and_forced_exit_with_debt() {
     game.properties[1].mortgage_test_setup();
     game.apply_forced_roll(2, 4).unwrap();
     assert!(!game.players[2].in_jail);
-    assert!(matches!(
-        game.phase,
-        TurnPhase::AwaitingDebtResolution(_)
-    ));
+    assert!(matches!(game.phase, TurnPhase::AwaitingDebtResolution(_)));
 
     // Give Player 2 one more property to mortgage for $50 total cash, pay bail, and auto-move 6 spaces to 16.
     game.properties[3].owner = Some(PlayerId(2));
@@ -437,22 +431,19 @@ fn chance_cards_movement_repairs_and_player_transfers() {
     // Test Chance: AdvanceToNearest(Transit) pays 2x transit rent if owned.
     game.properties[15].owner = Some(PlayerId(0)); // Eastgate Terminal
     game.properties[25].owner = Some(PlayerId(0)); // Southbound Station -> 2 stations => normal $50 => 2x = $100!
-    game.players[1].position = 7;
     game.chance_deck.set_order(vec![CHANCE_CARDS[4]]); // AdvanceToNearest(Transit)
     let p0_cash = game.players[0].cash;
     let p1_cash = game.players[1].cash;
-    game.apply_forced_roll(7, 8).ok(); // wait: forced roll doesn't check 1..=6; use realistic 6+9? Let's just start from 15->22!
-    // Reset cleanly to position 15 + roll 3+4 = 22 (Chance), nearest transit is 25!
+    // Start from 15 + roll 3+4 = 22 (Chance), nearest transit is 25.
     game.players[1].position = 15;
     game.apply_forced_roll(3, 4).unwrap();
     assert_eq!(game.players[1].position, 25);
     assert_eq!(game.players[1].cash, p1_cash - 100);
     assert_eq!(game.players[0].cash, p0_cash + 100);
 
-    // Test Repairs card ($25/house, $100/hotel).
+    // Test Repairs card ($40/house, $115/hotel).
     game.current_player = PlayerId(0);
     game.phase = TurnPhase::AwaitingRoll;
-    game.players[0].position = 2;
     game.properties[1].owner = Some(PlayerId(0));
     game.properties[1].buildings = 2; // 2 houses -> $80 at $40/house
     game.properties[3].owner = Some(PlayerId(0));
@@ -460,12 +451,28 @@ fn chance_cards_movement_repairs_and_player_transfers() {
     game.community_chest_deck
         .set_order(vec![COMMUNITY_CHEST_CARDS[14]]); // Repairs: 40/house, 115/hotel
     let cash_before = game.players[0].cash;
-    game.apply_forced_roll(8, 12).ok();
-    // Move cleanly 15 spaces? Let's land on space 17 (Community Chest) from space 12 with 2+3=5.
+    // Land on space 17 (Community Chest) from space 12 with 2+3=5.
     game.players[0].position = 12;
     game.apply_forced_roll(2, 3).unwrap();
     assert_eq!(game.players[0].position, 17);
     assert_eq!(game.players[0].cash, cash_before - (80 + 115));
+
+    // Test CollectFromEachPlayer ($50) with one cash-short opponent triggering DebtResolution.
+    game.current_player = PlayerId(0);
+    game.phase = TurnPhase::AwaitingRoll;
+    game.players[0].position = 12;
+    game.players[1].cash = 500;
+    game.players[2].cash = 10; // Cannot pay $50 immediately
+    game.players[3].cash = 500;
+    game.community_chest_deck
+        .set_order(vec![COMMUNITY_CHEST_CARDS[6]]); // Collect $50 from each opponent
+    let p0_before = game.players[0].cash;
+    game.apply_forced_roll(2, 3).unwrap();
+    assert_eq!(game.players[0].cash, p0_before + 100); // P1 and P3 paid immediately
+    assert!(matches!(
+        game.phase,
+        TurnPhase::AwaitingDebtResolution(d) if d.debtor == PlayerId(2) && d.creditor == Creditor::Player(PlayerId(0)) && d.amount_owed == 50
+    ));
 }
 
 #[test]

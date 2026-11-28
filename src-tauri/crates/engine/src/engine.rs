@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::board::{
     nearest_transit, nearest_utility, ColorGroup, SpaceKind, BOARD, BOARD_SIZE, GO_SPACE,
-    GO_TO_JAIL_SPACE, JAIL_SPACE, TRANSIT_SPACES, UTILITY_SPACES,
+    JAIL_SPACE, TRANSIT_SPACES, UTILITY_SPACES,
 };
 use crate::cards::{CardEffect, DeckKind, DeckState, NearestKind};
 use crate::rng::Rng;
@@ -465,7 +465,13 @@ impl GameState {
                 self.phase = TurnPhase::TurnComplete;
             }
             SpaceKind::Tax { amount } => {
-                self.charge_player(pid, Creditor::Bank, amount, ResumePhase::AfterLanding, events);
+                self.charge_player(
+                    pid,
+                    Creditor::Bank,
+                    amount,
+                    ResumePhase::AfterLanding,
+                    events,
+                );
                 self.advance_pending_or_finish(events);
             }
             SpaceKind::CardDraw(deck_kind) => {
@@ -579,7 +585,13 @@ impl GameState {
                 self.finish_landing_or_continue(events);
             }
             CardEffect::CashToBank(amount) => {
-                self.charge_player(pid, Creditor::Bank, amount, ResumePhase::AfterLanding, events);
+                self.charge_player(
+                    pid,
+                    Creditor::Bank,
+                    amount,
+                    ResumePhase::AfterLanding,
+                    events,
+                );
                 self.advance_pending_or_finish(events);
             }
             CardEffect::Repairs {
