@@ -39,14 +39,14 @@ The workspace uses a clean split between the Svelte + TypeScript UI, the Tauri v
 .
 ├── package.json            # Vite + Svelte 5 + TypeScript + Tauri CLI config
 ├── index.html
-├── src/                    # Svelte + TypeScript frontend scaffold
+├── src/                    # Svelte 5 + TypeScript UI (BoardSvg, HUD, Trade/Setup/Saves modals)
 ├── src-tauri/
 │   ├── crates/
-│   │   └── engine/         # Pure-Rust core rules engine (zero external deps)
+│   │   └── engine/         # Pure-Rust core engine, AI policies, and JSON save/settings storage
 │   │       ├── Cargo.toml
-│   │       └── src/        # board, cards, engine, rng, types, tests
+│   │       └── src/        # ai, board, cards, engine, rng, storage, types, tests
 │   ├── capabilities/
-│   ├── src/                # Tauri v2 commands, DTOs, and app entrypoint
+│   ├── src/                # Tauri v2 commands, DTOs, local_fs persistence, and entrypoint
 │   ├── Cargo.toml
 │   └── tauri.conf.json
 └── README.md
@@ -186,11 +186,11 @@ Because multiplayer and cloud state are out of scope, quality relies heavily on 
    - Rent tables across unimproved, monopoly, house/hotel, transit, utility, and mortgaged states.
    - Even-building enforcement, bank housing supply exhaustion, and 50%/110% mortgage math.
    - Multi-player auction bidding, tie/pass handling, and bankruptcy asset liquidation.
-   - Save/load JSON round-trip serialization integrity (Phase 2).
+   - Save/load JSON round-trip serialization integrity.
 
-2. **Headless AI Simulation & Fairness Tests (Phase 3)**
-   - Run thousands of seeded 4-AI and 1-vs-3 matches headlessly to confirm every game terminates cleanly without deadlocks or infinite loops.
-   - Verify statistically significant win-rate ordering (`Hard > Medium > Easy`) under identical RNG distributions and starting conditions.
+2. **Headless AI Simulation & Fairness Tests (`cargo test --manifest-path src-tauri/crates/engine/Cargo.toml`)**
+   - Run seeded rotated-seat 4-AI matches headlessly to confirm games terminate cleanly without deadlocks or infinite loops.
+   - Verify per-seat win-rate ordering (`Hard > Medium > Easy`) under identical RNG distributions and starting conditions.
 
 3. **Frontend & IPC Integration Tests (`npm run check` / `npm test`)**
    - Type-checking (`svelte-check`), component tests for board rendering, deed cards, build/mortgage controls, and auction prompts.
@@ -200,9 +200,9 @@ Because multiplayer and cloud state are out of scope, quality relies heavily on 
 
 ## Roadmap
 
-- **Phase 1 — Scaffold & Core Engine (Implemented):** Tauri + Svelte + Rust workspace scaffold; pure-Rust `capital-street-engine` implementing the 40-space board model, movement, buying, auctions, rent, Chance/Community Chest cards, Jail, even-building & bank housing limits, mortgaging, bankruptcy, victory detection, and unit tests.
-- **Phase 2 — Playable Desktop UI & Local Saves:** Render SVG board, player HUD, action modals, animations, and local save/load + settings persistence.
-- **Phase 3 — Three AI Difficulty Tiers:** Implement Easy, Medium, and Hard decision policies plus headless simulation benchmarks to tune fairness and pacing.
+- **Phase 1 — Scaffold & Core Engine (Implemented):** Tauri + Svelte + Rust workspace scaffold; pure-Rust `capital-street-engine` implementing the 40-space board model, movement, buying, auctions, rent, Chance/Community Chest cards, Jail, even-building & bank housing limits, mortgaging, trading, bankruptcy, victory detection, and unit tests.
+- **Phase 2 — Playable Desktop UI & Local Saves (Implemented):** Interactive 40-space SVG board with animated tokens and dice, player roster HUD, deed inspector & asset controls, Trade/Auction/Debt/Victory modals, and local app-data filesystem save/load slots + persistent settings.
+- **Phase 3 — Three AI Difficulty Tiers (Implemented):** Easy, Medium, and Hard decision policies (`ai.rs`) respecting strict fair-play rules, plus 60-match rotated-seat headless simulation tests verifying termination and `Hard > Medium > Easy` win ordering.
 - **Phase 4 — Original Art, Audio & Native Packaging:** Replace placeholder UI with original SVG tokens/tiles/cards, add local SFX, accessibility/keyboard controls, and native Linux/macOS/Windows release builds.
 - **Post-MVP (Local-Only):** Optional local house-rule toggles, custom board theme packs, match history statistics, and deterministic replay viewer.
 
