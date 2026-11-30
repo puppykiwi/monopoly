@@ -8,8 +8,8 @@ use crate::cards::{CardEffect, DeckKind, DeckState, NearestKind};
 use crate::rng::Rng;
 use crate::types::{
     AuctionState, BankSupply, Creditor, DebtState, GameAction, GameError, GameEvent, PlayerConfig,
-    PlayerId, PlayerState, PropertyState, ResumePhase, SeatKind, TurnPhase, GO_SALARY, JAIL_BAIL,
-    PLAYER_COUNT, STARTING_CASH,
+    PlayerId, PlayerState, PropertyState, ResumePhase, SeatKind, TradeOffer, TradeReturnPhase,
+    TurnPhase, GO_SALARY, JAIL_BAIL, PLAYER_COUNT, STARTING_CASH,
 };
 
 /// Complete deterministic state of a 4-player single-player-vs-AI match.
@@ -26,6 +26,7 @@ pub struct GameState {
     pub last_roll: Option<(u8, u8)>,
     pub pending_debts: VecDeque<DebtState>,
     pub pending_auctions: VecDeque<usize>,
+    pub trades_attempted_this_turn: u8,
     pub rng: Rng,
 }
 
@@ -44,6 +45,17 @@ impl GameState {
             return Err(GameError::InvalidSeatLayout);
         }
 
+        Ok(Self::build_unchecked(seed, configs))
+    }
+
+    /// Initializes a 4-player match with arbitrary seat assignments (for headless AI simulations).
+    #[cfg(test)]
+    pub(crate) fn new_for_simulation(seed: u64, configs: Vec<PlayerConfig>) -> Self {
+        assert_eq!(configs.len(), PLAYER_COUNT);
+        Self::build_unchecked(seed, configs)
+    }
+
+    fn build_unchecked(seed: u64, configs: Vec<PlayerConfig>) -> Self {
         let mut rng = Rng::new(seed);
         let chance_deck = DeckState::new_shuffled(DeckKind::Chance, &mut rng);
         let community_chest_deck = DeckState::new_shuffled(DeckKind::CommunityChest, &mut rng);
@@ -65,7 +77,7 @@ impl GameState {
             })
             .collect();
 
-        Ok(Self {
+        Self {
             turn_number: 1,
             current_player: PlayerId(0),
             players,
@@ -77,8 +89,22 @@ impl GameState {
             last_roll: None,
             pending_debts: VecDeque::new(),
             pending_auctions: VecDeque::new(),
+            trades_attempted_this_turn: 0,
             rng,
-        })
+        }
+    }
+
+    /// Returns which player is expected to act in the current turn phase, or `None` if game over.
+    pub fn active_decision_maker(&self) -> Option<PlayerId> {
+        match &self.phase {
+            TurnPhase::AwaitingRoll
+            | TurnPhase::AwaitingBuyOrAuction { .. }
+            | TurnPhase::TurnComplete => Some(self.current_player),
+            TurnPhase::Auction(a) => Some(a.current_bidder),
+            TurnPhase::AwaitingDebtResolution(d) => Some(d.debtor),
+            TurnPhase::AwaitingTradeResponse { offer, .. } => Some(offer.to),
+            TurnPhase::GameOver { .. } => None,
+        }
     }
 
     /// Returns an immutable reference to a player by ID.
@@ -220,6 +246,9 @@ impl GameState {
             GameAction::UnmortgageProperty { space_idx } => {
                 self.handle_unmortgage_property(space_idx, &mut events)?
             }
+            GameAction::ProposeTrade(offer) => self.handle_propose_trade(offer)?,
+            GameAction::AcceptTrade => self.handle_accept_trade(&mut events)?,
+            GameAction::RejectTrade => self.handle_reject_trade(&mut events)?,
             GameAction::PayDebt => self.handle_pay_debt(&mut events)?,
             GameAction::DeclareBankruptcy => self.handle_declare_bankruptcy(&mut events)?,
             GameAction::EndTurn => self.handle_end_turn()?,
@@ -1255,6 +1284,128 @@ impl GameState {
         }
     }
 
+    fn handle_propose_trade(&mut self, offer: TradeOffer) -> Result<(), GameError> {
+        let return_to = match self.phase {
+            TurnPhase::AwaitingRoll => TradeReturnPhase::AwaitingRoll,
+            TurnPhase::TurnComplete => TradeReturnPhase::TurnComplete,
+            _ => return Err(GameError::InvalidPhase),
+        };
+
+        if offer.from != self.current_player
+            || offer.to == offer.from
+            || offer.to.0 >= PLAYER_COUNT
+            || self.players[offer.from.0].bankrupt
+            || self.players[offer.to.0].bankrupt
+        {
+            return Err(GameError::InvalidTrade);
+        }
+
+        if offer.offer_properties.is_empty()
+            && offer.request_properties.is_empty()
+            && offer.offer_cash == 0
+            && offer.request_cash == 0
+            && offer.offer_jail_cards == 0
+            && offer.request_jail_cards == 0
+        {
+            return Err(GameError::InvalidTrade);
+        }
+
+        if self.players[offer.from.0].cash < offer.offer_cash
+            || self.players[offer.to.0].cash < offer.request_cash
+            || self.players[offer.from.0].jail_cards.len() < offer.offer_jail_cards as usize
+            || self.players[offer.to.0].jail_cards.len() < offer.request_jail_cards as usize
+        {
+            return Err(GameError::InsufficientFunds);
+        }
+
+        self.validate_trade_property_list(&offer.offer_properties, offer.from)?;
+        self.validate_trade_property_list(&offer.request_properties, offer.to)?;
+
+        self.trades_attempted_this_turn = self.trades_attempted_this_turn.saturating_add(1);
+        self.phase = TurnPhase::AwaitingTradeResponse { offer, return_to };
+        Ok(())
+    }
+
+    fn validate_trade_property_list(
+        &self,
+        list: &[usize],
+        expected_owner: PlayerId,
+    ) -> Result<(), GameError> {
+        for (i, &idx) in list.iter().enumerate() {
+            if idx >= BOARD_SIZE || list[..i].contains(&idx) {
+                return Err(GameError::InvalidTrade);
+            }
+            if self.properties[idx].owner != Some(expected_owner) {
+                return Err(GameError::NotOwner);
+            }
+            if let Some(street) = BOARD[idx].as_street() {
+                if street
+                    .group
+                    .members()
+                    .iter()
+                    .any(|&m| self.properties[m].buildings > 0)
+                {
+                    return Err(GameError::GroupHasBuildings);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn handle_accept_trade(&mut self, events: &mut Vec<GameEvent>) -> Result<(), GameError> {
+        let (offer, return_to) = match &self.phase {
+            TurnPhase::AwaitingTradeResponse { offer, return_to } => (offer.clone(), *return_to),
+            _ => return Err(GameError::InvalidPhase),
+        };
+
+        self.players[offer.from.0].cash -= offer.offer_cash;
+        self.players[offer.to.0].cash += offer.offer_cash;
+        self.players[offer.to.0].cash -= offer.request_cash;
+        self.players[offer.from.0].cash += offer.request_cash;
+
+        for idx in offer.offer_properties {
+            self.properties[idx].owner = Some(offer.to);
+        }
+        for idx in offer.request_properties {
+            self.properties[idx].owner = Some(offer.from);
+        }
+        for _ in 0..offer.offer_jail_cards {
+            if let Some(card) = self.players[offer.from.0].jail_cards.pop() {
+                self.players[offer.to.0].jail_cards.push(card);
+            }
+        }
+        for _ in 0..offer.request_jail_cards {
+            if let Some(card) = self.players[offer.to.0].jail_cards.pop() {
+                self.players[offer.from.0].jail_cards.push(card);
+            }
+        }
+
+        events.push(GameEvent::TradeAccepted {
+            from: offer.from,
+            to: offer.to,
+        });
+        self.phase = match return_to {
+            TradeReturnPhase::AwaitingRoll => TurnPhase::AwaitingRoll,
+            TradeReturnPhase::TurnComplete => TurnPhase::TurnComplete,
+        };
+        Ok(())
+    }
+
+    fn handle_reject_trade(&mut self, events: &mut Vec<GameEvent>) -> Result<(), GameError> {
+        let (from, to, return_to) = match &self.phase {
+            TurnPhase::AwaitingTradeResponse { offer, return_to } => {
+                (offer.from, offer.to, *return_to)
+            }
+            _ => return Err(GameError::InvalidPhase),
+        };
+        events.push(GameEvent::TradeRejected { from, to });
+        self.phase = match return_to {
+            TradeReturnPhase::AwaitingRoll => TurnPhase::AwaitingRoll,
+            TradeReturnPhase::TurnComplete => TurnPhase::TurnComplete,
+        };
+        Ok(())
+    }
+
     fn handle_end_turn(&mut self) -> Result<(), GameError> {
         if self.phase != TurnPhase::TurnComplete {
             return Err(GameError::InvalidPhase);
@@ -1265,6 +1416,7 @@ impl GameState {
             if !self.players[idx].bankrupt {
                 self.current_player = PlayerId(idx);
                 self.turn_number += 1;
+                self.trades_attempted_this_turn = 0;
                 self.phase = TurnPhase::AwaitingRoll;
                 return Ok(());
             }

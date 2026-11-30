@@ -12,6 +12,16 @@ impl Rng {
         }
     }
 
+    /// Restores an RNG from its exact internal 64-bit state (for save/load).
+    pub fn from_raw_state(state: u64) -> Self {
+        Self { state }
+    }
+
+    /// Exposes the internal 64-bit state for lossless save serialization.
+    pub fn raw_state(&self) -> u64 {
+        self.state
+    }
+
     /// Generates the next 64-bit pseudo-random unsigned integer.
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);

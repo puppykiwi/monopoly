@@ -601,3 +601,169 @@ fn go_space_constant_is_zero() {
     assert_eq!(GO_SPACE, 0);
     assert_eq!(GO_TO_JAIL_SPACE, 30);
 }
+
+#[test]
+fn trade_offer_accept_and_reject_preserve_rules() {
+    let mut game = new_test_game();
+    game.properties[1].owner = Some(PlayerId(0));
+    game.properties[3].owner = Some(PlayerId(1));
+
+    let offer = crate::types::TradeOffer {
+        from: PlayerId(0),
+        to: PlayerId(1),
+        offer_properties: vec![],
+        request_properties: vec![3],
+        offer_cash: 120,
+        request_cash: 0,
+        offer_jail_cards: 0,
+        request_jail_cards: 0,
+    };
+    let p0_cash = game.players[0].cash;
+    let p1_cash = game.players[1].cash;
+    game.apply_action(GameAction::ProposeTrade(offer)).unwrap();
+    assert_eq!(game.active_decision_maker(), Some(PlayerId(1)));
+    game.apply_action(GameAction::AcceptTrade).unwrap();
+    assert_eq!(game.properties[3].owner, Some(PlayerId(0)));
+    assert_eq!(game.players[0].cash, p0_cash - 120);
+    assert_eq!(game.players[1].cash, p1_cash + 120);
+    assert_eq!(game.phase, TurnPhase::AwaitingRoll);
+
+    // Reject restores phase cleanly without transferring.
+    game.properties[6].owner = Some(PlayerId(2));
+    game.apply_action(GameAction::ProposeTrade(crate::types::TradeOffer {
+        from: PlayerId(0),
+        to: PlayerId(2),
+        offer_properties: vec![],
+        request_properties: vec![6],
+        offer_cash: 50,
+        request_cash: 0,
+        offer_jail_cards: 0,
+        request_jail_cards: 0,
+    }))
+    .unwrap();
+    game.apply_action(GameAction::RejectTrade).unwrap();
+    assert_eq!(game.properties[6].owner, Some(PlayerId(2)));
+    assert_eq!(game.phase, TurnPhase::AwaitingRoll);
+}
+
+#[test]
+fn save_and_settings_json_round_trip_is_lossless() {
+    let mut game = new_test_game();
+    game.players[0].cash = 1234;
+    game.players[0].jail_cards.push(DeckKind::Chance);
+    game.properties[1].owner = Some(PlayerId(0));
+    game.properties[3].owner = Some(PlayerId(0));
+    game.properties[1].buildings = 2;
+    game.properties[5].owner = Some(PlayerId(2));
+    game.properties[5].mortgaged = true;
+    game.last_roll = Some((4, 6));
+    game.turn_number = 19;
+
+    let json = game.to_json();
+    let restored = GameState::from_json(&json).expect("valid saved game JSON");
+    assert_eq!(restored.turn_number, 19);
+    assert_eq!(restored.players, game.players);
+    assert_eq!(restored.properties, game.properties);
+    assert_eq!(restored.bank, game.bank);
+    assert_eq!(restored.chance_deck.card_ids(), game.chance_deck.card_ids());
+    assert_eq!(
+        restored.community_chest_deck.card_ids(),
+        game.community_chest_deck.card_ids()
+    );
+    assert_eq!(restored.phase, game.phase);
+    assert_eq!(restored.last_roll, game.last_roll);
+    assert_eq!(restored.rng.raw_state(), game.rng.raw_state());
+
+    // LocalSettings round-trip
+    let settings = crate::storage::LocalSettings::default();
+    let settings_json = settings.to_json();
+    let restored_settings =
+        crate::storage::LocalSettings::from_json(&settings_json).expect("valid settings JSON");
+    assert_eq!(restored_settings, settings);
+}
+
+#[test]
+fn headless_ai_simulations_terminate_and_show_difficulty_skill_ordering() {
+    use crate::ai::step_ai_once;
+
+    // Run 60 rotated-seat matches pitting [Hard, Medium, Easy, Easy] to verify:
+    // 1) Zero infinite loops / deadlocks (every match completes or progresses cleanly).
+    // 2) Under identical rules & RNG, Hard outperforms Medium and Easy.
+    let mut hard_wins = 0usize;
+    let mut medium_wins = 0usize;
+    let mut easy_wins = 0usize;
+    let mut completed = 0usize;
+
+    let seat_orders = [
+        [
+            Difficulty::Hard,
+            Difficulty::Medium,
+            Difficulty::Easy,
+            Difficulty::Easy,
+        ],
+        [
+            Difficulty::Easy,
+            Difficulty::Hard,
+            Difficulty::Medium,
+            Difficulty::Easy,
+        ],
+        [
+            Difficulty::Easy,
+            Difficulty::Easy,
+            Difficulty::Hard,
+            Difficulty::Medium,
+        ],
+        [
+            Difficulty::Medium,
+            Difficulty::Easy,
+            Difficulty::Easy,
+            Difficulty::Hard,
+        ],
+    ];
+
+    for match_idx in 0..60u64 {
+        let order = seat_orders[(match_idx as usize) % seat_orders.len()];
+        let configs = order
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| PlayerConfig {
+                name: format!("AI-{i}-{d:?}"),
+                seat: SeatKind::Ai(d),
+            })
+            .collect();
+
+        let mut game = GameState::new_for_simulation(10_000 + match_idx * 37, configs);
+        let mut steps = 0usize;
+        while !matches!(game.phase, TurnPhase::GameOver { .. }) && steps < 4000 {
+            let res = step_ai_once(&mut game).expect("AI action must always be valid");
+            assert!(res.is_some(), "active AI seat must produce an action");
+            steps += 1;
+        }
+
+        if let TurnPhase::GameOver { winner } = game.phase {
+            completed += 1;
+            match order[winner.0] {
+                Difficulty::Hard => hard_wins += 1,
+                Difficulty::Medium => medium_wins += 1,
+                Difficulty::Easy => easy_wins += 1,
+            }
+        }
+    }
+
+    assert!(
+        completed >= 45,
+        "expected most matches to finish cleanly within 4000 steps; completed={completed}/60"
+    );
+    assert!(
+        hard_wins > medium_wins && medium_wins >= (easy_wins / 2),
+        "expected Hard > Medium >= Easy/2 (since 2 Easy seats per match); hard={hard_wins}, medium={medium_wins}, easy={easy_wins}, completed={completed}"
+    );
+    // Normalize per seat (1 Hard, 1 Medium, 2 Easy seats per match):
+    let hard_rate = hard_wins as f64;
+    let medium_rate = medium_wins as f64;
+    let easy_per_seat_rate = (easy_wins as f64) / 2.0;
+    assert!(
+        hard_rate > medium_rate && medium_rate > easy_per_seat_rate,
+        "expected per-seat win ordering Hard > Medium > Easy; hard={hard_rate}, medium={medium_rate}, easy_per_seat={easy_per_seat_rate}"
+    );
+}

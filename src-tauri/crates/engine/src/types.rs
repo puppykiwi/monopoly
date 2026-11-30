@@ -109,19 +109,47 @@ pub struct AuctionState {
     pub passed: [bool; PLAYER_COUNT],
 }
 
+/// Proposed player-to-player asset trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeOffer {
+    pub from: PlayerId,
+    pub to: PlayerId,
+    pub offer_properties: Vec<usize>,
+    pub request_properties: Vec<usize>,
+    pub offer_cash: u32,
+    pub request_cash: u32,
+    pub offer_jail_cards: u8,
+    pub request_jail_cards: u8,
+}
+
+/// Phase to resume after a trade proposal is accepted or rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeReturnPhase {
+    AwaitingRoll,
+    TurnComplete,
+}
+
 /// Current phase of the turn state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnPhase {
     AwaitingRoll,
-    AwaitingBuyOrAuction { space_idx: usize },
+    AwaitingBuyOrAuction {
+        space_idx: usize,
+    },
     Auction(AuctionState),
     AwaitingDebtResolution(DebtState),
+    AwaitingTradeResponse {
+        offer: TradeOffer,
+        return_to: TradeReturnPhase,
+    },
     TurnComplete,
-    GameOver { winner: PlayerId },
+    GameOver {
+        winner: PlayerId,
+    },
 }
 
 /// Typed player/AI commands accepted by [`crate::GameState::apply_action`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameAction {
     RollDice,
     PayJailBail,
@@ -135,6 +163,9 @@ pub enum GameAction {
     LiquidateGroupBuildings { group: ColorGroup },
     MortgageProperty { space_idx: usize },
     UnmortgageProperty { space_idx: usize },
+    ProposeTrade(TradeOffer),
+    AcceptTrade,
+    RejectTrade,
     PayDebt,
     DeclareBankruptcy,
     EndTurn,
@@ -231,6 +262,14 @@ pub enum GameEvent {
         player: PlayerId,
         creditor: Creditor,
     },
+    TradeAccepted {
+        from: PlayerId,
+        to: PlayerId,
+    },
+    TradeRejected {
+        from: PlayerId,
+        to: PlayerId,
+    },
     GameWon {
         winner: PlayerId,
     },
@@ -263,6 +302,7 @@ pub enum GameError {
     InvalidBid,
     BidderAlreadyPassed,
     BidderBankrupt,
+    InvalidTrade,
     CanCoverDebt,
     GameAlreadyOver,
 }

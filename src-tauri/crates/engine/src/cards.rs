@@ -317,6 +317,34 @@ impl DeckState {
         self.queue.len()
     }
 
+    /// Returns whether the deck queue has no cards left.
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    /// Exports card IDs in queue order for lossless save serialization.
+    pub fn card_ids(&self) -> Vec<u16> {
+        self.queue.iter().map(|c| c.id).collect()
+    }
+
+    /// Rebuilds a deck queue from saved card IDs.
+    pub fn from_card_ids(kind: DeckKind, ids: &[u16]) -> Result<Self, &'static str> {
+        let catalog: &[CardDef] = match kind {
+            DeckKind::Chance => &CHANCE_CARDS,
+            DeckKind::CommunityChest => &COMMUNITY_CHEST_CARDS,
+        };
+        let mut queue = VecDeque::with_capacity(ids.len());
+        for &id in ids {
+            let card = catalog
+                .iter()
+                .copied()
+                .find(|c| c.id == id)
+                .ok_or("unknown card id in saved deck")?;
+            queue.push_back(card);
+        }
+        Ok(Self { kind, queue })
+    }
+
     /// Exposes queue order for deterministic unit testing.
     #[cfg(test)]
     pub fn set_order(&mut self, cards: Vec<CardDef>) {
